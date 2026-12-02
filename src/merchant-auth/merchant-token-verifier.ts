@@ -4,6 +4,7 @@ import {
   JwtError,
   JwtVerifier,
 } from '@nestjs/authentication';
+import { MockMobileVerificationService } from './mock-mobile-verification.service.js';
 
 export interface VerifiedMerchantIdentity {
   issuer: string;
@@ -60,7 +61,11 @@ function configureVerifier(): JwtVerifier | undefined {
 
 @Injectable()
 export class MerchantTokenVerifier {
-  private readonly verifier = configureVerifier();
+  private readonly verifier: JwtVerifier | undefined;
+
+  constructor(mock: MockMobileVerificationService) {
+    this.verifier = mock.verifier ?? configureVerifier();
+  }
 
   async authenticate(
     authorization: string | undefined,

@@ -2,7 +2,12 @@ import { JwtSigner } from '@nestjs/authentication';
 import { type JwtClaims } from '@nestjs/authentication';
 import { type INestApplication } from '@nestjs/common';
 import { Test } from '@nestjs/testing';
-import { createHash, generateKeyPairSync, randomUUID } from 'node:crypto';
+import {
+  createHash,
+  generateKeyPairSync,
+  randomBytes,
+  randomUUID,
+} from 'node:crypto';
 import request from 'supertest';
 import type { App } from 'supertest/types.js';
 import { DataSource } from 'typeorm';
@@ -51,6 +56,9 @@ describe('Juno API (e2e)', () => {
     const testUrl = new URL(url);
     testUrl.pathname = `/${testDatabase}`;
     process.env.DATABASE_URL = testUrl.toString();
+    vi.stubEnv('JUNO_MERCHANT_MOCK_CODE', undefined);
+    vi.stubEnv('JUNO_MERCHANT_MOCK_MOBILES', undefined);
+    vi.stubEnv('JUNO_MERCHANT_MOCK_SECRET', undefined);
     vi.stubEnv('JUNO_MERCHANT_ISSUER', issuer);
     vi.stubEnv('JUNO_MERCHANT_AUDIENCE', audience);
     vi.stubEnv('JUNO_MERCHANT_JWKS_URL', jwksUrl);
@@ -346,6 +354,89 @@ describe('Juno API (e2e)', () => {
         .post('/merchant/login')
         .set('Authorization', authorize(token))
         .expect(401);
+    }
+  });
+
+  it('uses mock verification to sign a test merchant in without an SMS provider', async () => {
+    const endpoint = '/merchant/mobile-verifications/mock';
+    const mockCode = '068241';
+    const mobile = '09171230004';
+    const inviteToken = await issueInvite(cerium, mobile);
+    const signup = await client()
+      .post('/merchant/signups')
+      .send({
+        inviteToken,
+        fullName: 'Mock Merchant',
+        storeName: 'Mock Market Stall',
+        storeAddress: 'Sample market',
+        mobile,
+      })
+      .expect(201);
+    await client().post(endpoint).send({ mobile, code: mockCode }).expect(404);
+
+    vi.stubEnv('JUNO_MERCHANT_ISSUER', undefined);
+    vi.stubEnv('JUNO_MERCHANT_AUDIENCE', undefined);
+    vi.stubEnv('JUNO_MERCHANT_JWKS_URL', undefined);
+    vi.stubEnv('JUNO_MERCHANT_MOCK_CODE', mockCode);
+    vi.stubEnv('JUNO_MERCHANT_MOCK_MOBILES', '+63 917 123 0004');
+    vi.stubEnv('JUNO_MERCHANT_MOCK_SECRET', randomBytes(32).toString('hex'));
+    let mockApp: INestApplication<App> | undefined;
+    try {
+      const module = await Test.createTestingModule({
+        imports: [AppModule],
+      }).compile();
+      mockApp = module.createNestApplication();
+      await mockApp.init();
+      const mockClient = request(mockApp.getHttpServer());
+      await mockClient
+        .post(endpoint)
+        .send({ mobile, code: '999999' })
+        .expect(401);
+      await mockClient
+        .post(endpoint)
+        .send({ mobile: '09171230005', code: mockCode })
+        .expect(401);
+      const verification = await mockClient
+        .post(endpoint)
+        .send({ mobile, code: mockCode })
+        .expect(200);
+      const { accessToken, expiresIn } = verification.body as {
+        accessToken: string;
+        expiresIn: number;
+      };
+      expect(expiresIn).toBe(900);
+      const { iat, exp } = JSON.parse(
+        Buffer.from(accessToken.split('.')[1], 'base64url').toString('utf8'),
+      ) as { iat: number; exp: number };
+      expect(exp - iat).toBe(expiresIn);
+
+      const login = await mockClient
+        .post('/merchant/login')
+        .set('Authorization', authorize(accessToken))
+        .expect(200);
+      expect(login.body).toEqual({
+        id: (signup.body as { id: string }).id,
+        storeName: 'Mock Market Stall',
+        mobile: '+639171230004',
+        status: 'pending',
+      });
+      const profile = await mockClient
+        .get('/merchant/me')
+        .set('Authorization', authorize(accessToken))
+        .expect(200);
+      expect(profile.body).toEqual(login.body);
+      await client()
+        .post('/merchant/login')
+        .set('Authorization', authorize(accessToken))
+        .expect(401);
+    } finally {
+      await mockApp?.close();
+      vi.stubEnv('JUNO_MERCHANT_ISSUER', issuer);
+      vi.stubEnv('JUNO_MERCHANT_AUDIENCE', audience);
+      vi.stubEnv('JUNO_MERCHANT_JWKS_URL', jwksUrl);
+      vi.stubEnv('JUNO_MERCHANT_MOCK_CODE', undefined);
+      vi.stubEnv('JUNO_MERCHANT_MOCK_MOBILES', undefined);
+      vi.stubEnv('JUNO_MERCHANT_MOCK_SECRET', undefined);
     }
   });
 });
