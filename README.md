@@ -23,7 +23,31 @@
 
 ## Description
 
-[Nest](https://github.com/nestjs/nest) framework TypeScript starter repository.
+Juno’s NestJS API. The first milestone supports lender invitations and merchant signup review.
+
+### Merchant onboarding
+
+Set `DATABASE_URL` to the Juno application PostgreSQL database. An operator with schema permissions runs the migration before starting the API.
+
+```bash
+npm ci
+npm run build
+npm run db:migrate
+npm run lender:key -- cerium "Cerium Lending"
+npm run start:prod
+```
+
+The key command provisions a lender on first use and issues a 90-day server-side credential. Save the key securely when it is printed. Requests to lender routes use `Authorization: Bearer <key>`. An operator can revoke the key by setting `revoked_at` on its `lender_api_keys` row using the returned `keyId`.
+
+| Method and path | Behavior |
+| --- | --- |
+| `POST /lender/merchant-invites` | Send `{ "mobile": "09171230001" }` to create a single-use invite that expires in 24 hours. The response contains the token to send to the intended merchant. |
+| `POST /merchant/signups` | Send `inviteToken`, `mobile`, `fullName`, `storeName`, and `storeAddress`. The invite sets the lender and the signup starts pending. |
+| `GET /lender/merchants` | List the current lender’s signups. Filter with `status=pending` or `status=approved`. Pass `nextAfter` as `after` to read the next page. |
+| `GET /lender/merchants/:id` | Read a signup in the current lender’s network. |
+| `POST /lender/merchants/:id/approve` | Approve a signup in the lender’s network. A retry returns the existing approval. |
+
+The invite number ties the signup to the intended record. Merchant identity and mobile ownership verification are future onboarding work. Lender keys are for server-side callers. Browser sign-in will use a separate credential.
 
 ## Project setup
 
@@ -51,7 +75,8 @@ $ npm run start:prod
 $ npm run test
 
 # e2e tests
-$ npm run test:e2e
+# Use a disposable PostgreSQL server and a user that can create and drop a database.
+$ TEST_DATABASE_URL=postgresql://user:password@localhost:5432/postgres npm run test:e2e
 
 # test coverage
 $ npm run test:cov
