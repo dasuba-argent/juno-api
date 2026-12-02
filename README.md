@@ -79,6 +79,25 @@ After creating the merchant signup, send its mobile number and test code to `POS
 Production startup rejects mock configuration. Use fresh test signups when switching a test environment to a real issuer because merchant profiles bind to the issuer and subject from their first sign-in.
 
 
+### Lender loan workflow
+
+Lender endpoints use the same lender credentials as merchant onboarding.
+
+| Method and path | Behavior |
+| --- | --- |
+| `GET /lender/loan-terms` | Get the current lender's maximum principal and daily sales deduction rate. |
+| `PUT /lender/loan-terms` | Set `maximumPrincipalCentavos` and `dailyDeductionBasisPoints`. For example, `2500000` and `1000` mean ₱25,000 and 10%. |
+| `GET /lender/loan-applications` | List the lender's applications with optional `status`, `limit`, and `after` parameters. |
+| `GET /lender/loan-applications/:id` | Review signup details, KYC, sales eligibility, current offer, and disbursement. |
+| `GET /lender/loan-applications/:id/documents/:kind` | Download the `identity` or `businessPermit` document from a scoped application. |
+| `POST /lender/loan-applications/:id/offer` | Send `principalCentavos` and `totalRepaymentCentavos`. An offer requires sales on seven distinct Philippine business dates and keeps the deduction rate in effect at offer time. |
+| `POST /lender/loan-applications/:id/reject` | Reject a pending application. |
+| `POST /lender/loan-applications/:id/disbursement` | Record an accepted loan's completed external disbursement using `method` (`bankTransfer`, `eWallet`, or `cash`) and `reference`. |
+
+Approved, signed-in merchants submit applications as multipart requests to `POST /merchant/loan-applications`. Send `requestedPrincipalCentavos`, `homeAddress`, `birthdate` as `YYYY-MM-DD`, and `idType`, with `identity` and `businessPermit` documents (PDF, JPEG, or PNG, up to 2 MiB each). Merchants can list their applications with `GET /merchant/loan-applications` and accept an offer with `POST /merchant/loan-applications/:id/accept`. The lender reviews the submitted documents before deciding. One application or outstanding loan can be open per merchant at a time.
+
+The sales and repayment tables provide the inputs for eligibility and loan balances. QR collection and recording repayments are separate flows. The disbursement endpoint records funds already sent by the lender.
+
 ## Project setup
 
 ```bash
