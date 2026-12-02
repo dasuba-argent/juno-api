@@ -43,6 +43,21 @@ describe('Juno API (e2e)', () => {
     key: privateKey,
   };
   const signer = new JwtSigner(signingOptions);
+  const testWalletPort = process.env.TEST_JUNO_WALLET_PORT;
+  const walletPort = testWalletPort ?? '39993';
+  const walletToken =
+    process.env.TEST_JUNO_WALLET_TOKEN ??
+    'test-only-wallet-connection-credential';
+  const walletUrl = `http://127.0.0.1:${walletPort}/invoke`;
+  const walletFixture = {
+    id: '1',
+    reference: 'settlement:postman-test',
+    direction: 'credit',
+    amountCentavos: 847800,
+    availableCentavos: 847800,
+    createdAt: '2026-12-02T01:00:00.000Z',
+  };
+  let testWalletMerchantId: string | undefined;
 
   beforeAll(async () => {
     const url = process.env.TEST_DATABASE_URL;
@@ -63,17 +78,49 @@ describe('Juno API (e2e)', () => {
     vi.stubEnv('JUNO_MERCHANT_ISSUER', issuer);
     vi.stubEnv('JUNO_MERCHANT_AUDIENCE', audience);
     vi.stubEnv('JUNO_MERCHANT_JWKS_URL', jwksUrl);
+    vi.stubEnv('JUNO_WALLET_FUNCTION_ARN', undefined);
+    vi.stubEnv('JUNO_WALLET_LOCAL_PORT', walletPort);
+    vi.stubEnv('JUNO_WALLET_LOCAL_TOKEN', walletToken);
     const fetch = globalThis.fetch;
     const jwk = {
       ...publicKey.export({ format: 'jwk' }),
       kid: signingOptions.kid,
       alg: 'RS256',
     };
-    vi.stubGlobal('fetch', (input: RequestInfo | URL, init?: RequestInit) =>
-      input === jwksUrl
-        ? Promise.resolve(Response.json({ keys: [jwk] }))
-        : fetch(input, init),
-    );
+    vi.stubGlobal('fetch', (input: RequestInfo | URL, init?: RequestInit) => {
+      if (input === jwksUrl)
+        return Promise.resolve(Response.json({ keys: [jwk] }));
+      if (input !== walletUrl || testWalletPort) return fetch(input, init);
+
+      expect(new Headers(init?.headers).get('Authorization')).toBe(
+        `Bearer ${walletToken}`,
+      );
+      if (typeof init?.body !== 'string') {
+        throw new Error('Expected a wallet JSON request.');
+      }
+      const payload = JSON.parse(init.body) as {
+        merchantId: string;
+        operation: string;
+        limit?: number;
+        beforeId?: string;
+      };
+      const matchingWallet = payload.merchantId === testWalletMerchantId;
+      const body =
+        payload.operation === 'getBalance'
+          ? {
+              ok: true,
+              availableCentavos: matchingWallet
+                ? walletFixture.availableCentavos
+                : 0,
+            }
+          : {
+              ok: true,
+              transactions:
+                matchingWallet && !payload.beforeId ? [walletFixture] : [],
+              nextBeforeId: null,
+            };
+      return Promise.resolve(Response.json(body));
+    });
     const module = await Test.createTestingModule({
       imports: [AppModule],
     }).compile();
@@ -719,5 +766,95 @@ describe('Juno API (e2e)', () => {
       vi.stubEnv('JUNO_MERCHANT_MOCK_MOBILES', undefined);
       vi.stubEnv('JUNO_MERCHANT_MOCK_SECRET', undefined);
     }
+  });
+
+  it('returns the signed-in merchant’s available balance and wallet history', async () => {
+    const mobile = '09171230009';
+    const inviteToken = await issueInvite(cerium, mobile);
+    const signup = await client()
+      .post('/merchant/signups')
+      .send({
+        inviteToken,
+        mobile,
+        fullName: 'Wallet Example',
+        storeName: 'Wallet Test Store',
+        storeAddress: 'Sample address',
+      })
+      .expect(201);
+    const { id } = signup.body as { id: string };
+    const token = signer.sign({
+      sub: 'wallet-test-merchant',
+      phone_number: '+639171230009',
+      phone_number_verified: true,
+    });
+    const auth = authorize(token);
+    await client()
+      .post('/merchant/login')
+      .set('Authorization', auth)
+      .expect(200);
+
+    const balanceUrl = '/merchant/wallet/balance';
+    const historyUrl = '/merchant/wallet/transactions';
+    await client().get(balanceUrl).expect(401);
+    await client()
+      .get(balanceUrl)
+      .set('Authorization', authorize(cerium))
+      .expect(401);
+    await client()
+      .get(historyUrl)
+      .query({ merchantId: randomUUID() })
+      .set('Authorization', auth)
+      .expect(400);
+    await client()
+      .get(historyUrl)
+      .query({ beforeId: '18446744073709551616' })
+      .set('Authorization', auth)
+      .expect(400);
+    await client()
+      .get(balanceUrl)
+      .set('Authorization', auth)
+      .expect(200, { availableCentavos: 0 });
+
+    testWalletMerchantId = id;
+    if (testWalletPort) {
+      const credit = await fetch(walletUrl, {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${walletToken}`,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({
+          operation: 'credit',
+          merchantId: id,
+          reference: walletFixture.reference,
+          amountCentavos: walletFixture.amountCentavos,
+        }),
+      });
+      expect(credit.status).toBe(200);
+      expect(await credit.json()).toMatchObject({
+        ok: true,
+        availableCentavos: 847800,
+      });
+    }
+    await client()
+      .get(balanceUrl)
+      .set('Authorization', auth)
+      .expect('Cache-Control', 'no-store')
+      .expect(200, { availableCentavos: 847800 });
+    const history = await client()
+      .get(historyUrl)
+      .query({ limit: 1 })
+      .set('Authorization', auth)
+      .expect(200);
+    expect(history.body).toMatchObject({
+      transactions: [
+        {
+          reference: walletFixture.reference,
+          direction: 'credit',
+          amountCentavos: 847800,
+        },
+      ],
+      nextBeforeId: null,
+    });
   });
 });
