@@ -73,11 +73,14 @@ async function findApplication(
   const lenderId = 'lenderId' in owner ? owner.lenderId : null;
   const merchantId = 'merchantId' in owner ? owner.merchantId : null;
   const [application] = await manager.sql<ApplicationRow[]>`
-    SELECT a.*, a.birthdate::text AS birthdate_text, m.store_name
-    FROM loan_applications a JOIN merchant_signups m ON m.id = a.merchant_id
-    WHERE a.id = ${id}
-      AND (m.lender_id = ${lenderId}::uuid OR m.id = ${merchantId}::uuid)
-    ${() => (lock ? 'FOR UPDATE OF a' : '')}
+    SELECT a.*, DATE_FORMAT(a.birthdate, '%Y-%m-%d') AS birthdate_text,
+      (SELECT m.store_name FROM merchant_signups m WHERE m.id = a.merchant_id) AS store_name
+    FROM loan_applications a
+    WHERE a.id = ${id} AND EXISTS (
+      SELECT 1 FROM merchant_signups m WHERE m.id = a.merchant_id
+        AND (m.lender_id = ${lenderId} OR m.id = ${merchantId})
+    )
+    ${() => (lock ? 'FOR UPDATE' : '')}
   `;
   if (!application) {
     throw new NotFoundException('Loan application was not found.');
@@ -94,18 +97,26 @@ async function getTerms(
     SELECT maximum_principal_centavos AS "maximumPrincipalCentavos",
       daily_deduction_basis_points AS "dailyDeductionBasisPoints"
     FROM lender_loan_terms WHERE lender_id = ${lenderId}
-    ${() => (lock ? 'FOR SHARE' : '')}
+    ${() => (lock ? 'LOCK IN SHARE MODE' : '')}
   `;
   return terms ?? null;
 }
 
 async function countSalesDays(manager: EntityManager, merchantId: string) {
   const [sales] = await manager.sql<{ days: number }[]>`
-    SELECT COUNT(DISTINCT (received_at AT TIME ZONE 'Asia/Manila')::date)::int AS days
+    SELECT COUNT(DISTINCT DATE(DATE_ADD(received_at, INTERVAL 8 HOUR))) AS days
     FROM merchant_qr_sales
-    WHERE merchant_id = ${merchantId} AND received_at <= CURRENT_TIMESTAMP
+    WHERE merchant_id = ${merchantId} AND received_at <= UTC_TIMESTAMP(3)
   `;
   return sales.days;
+}
+
+async function findDisbursement(manager: EntityManager, applicationId: string) {
+  const [disbursement] = await manager.sql<RecordedDisbursement[]>`
+    SELECT method, reference, recorded_at AS "recordedAt"
+    FROM loan_disbursements WHERE application_id = ${applicationId}
+  `;
+  return disbursement;
 }
 
 @Injectable()
@@ -121,9 +132,9 @@ export class LendingService {
       INSERT INTO lender_loan_terms VALUES (
         ${lenderId}, ${terms.maximumPrincipalCentavos}, ${terms.dailyDeductionBasisPoints}
       )
-      ON CONFLICT (lender_id) DO UPDATE
-      SET maximum_principal_centavos = EXCLUDED.maximum_principal_centavos,
-        daily_deduction_basis_points = EXCLUDED.daily_deduction_basis_points
+      ON DUPLICATE KEY UPDATE
+        maximum_principal_centavos = ${terms.maximumPrincipalCentavos},
+        daily_deduction_basis_points = ${terms.dailyDeductionBasisPoints}
     `;
     return terms;
   }
@@ -139,9 +150,9 @@ export class LendingService {
         a.offered_principal_centavos, a.total_repayment_centavos, a.daily_deduction_basis_points,
         a.created_at, a.decided_at, a.accepted_at
       FROM loan_applications a JOIN merchant_signups m ON m.id = a.merchant_id
-      WHERE (m.lender_id = ${lenderId}::uuid OR m.id = ${merchantId}::uuid)
-        AND (${status}::text IS NULL OR a.status = ${status}::text)
-        AND (${after}::uuid IS NULL OR a.id > ${after}::uuid)
+      WHERE (m.lender_id = ${lenderId} OR m.id = ${merchantId})
+        AND (${status} IS NULL OR a.status = ${status})
+        AND (${after} IS NULL OR a.id > ${after})
       ORDER BY a.id LIMIT ${limit + 1}
     `;
     const page = rows.slice(0, limit);
@@ -169,9 +180,7 @@ export class LendingService {
     >`
       SELECT kind, filename FROM loan_application_documents WHERE application_id = ${id} ORDER BY kind
     `;
-    const [disbursement] = await this.database.sql<RecordedDisbursement[]>`
-      SELECT method, reference, recorded_at AS "recordedAt" FROM loan_disbursements WHERE application_id = ${id}
-    `;
+    const disbursement = await findDisbursement(this.database.manager, id);
     return {
       ...applicationSummary(row),
       qualifyingSalesDays: await countSalesDays(
@@ -221,11 +230,11 @@ export class LendingService {
     const documents = loanDocuments(files);
     const id = randomUUID();
     const owner = { merchantId: merchant.id };
-    return this.database.transaction(async (manager) => {
+    return this.database.transaction('READ COMMITTED', async (manager) => {
       const [profile] = await manager.sql<
         { lender_id: string; today: string }[]
       >`
-        SELECT lender_id, (CURRENT_TIMESTAMP AT TIME ZONE 'Asia/Manila')::date::text AS today
+        SELECT lender_id, DATE_FORMAT(DATE_ADD(UTC_TIMESTAMP(3), INTERVAL 8 HOUR), '%Y-%m-%d') AS today
         FROM merchant_signups WHERE id = ${merchant.id} FOR UPDATE
       `;
       if (input.birthdate >= profile.today) {
@@ -242,7 +251,7 @@ export class LendingService {
           'The amount exceeds the lender’s maximum principal.',
         );
       }
-      const [existing] = await manager.sql<{ has_loan: boolean }[]>`
+      const [existing] = await manager.sql<{ has_loan: number }[]>`
         SELECT EXISTS (
           SELECT 1 FROM loan_applications WHERE merchant_id = ${merchant.id}
           AND status IN ('pending', 'offered', 'accepted')
@@ -257,9 +266,9 @@ export class LendingService {
       }
 
       await manager.sql`
-        INSERT INTO loan_applications (id, merchant_id, requested_principal_centavos, home_address, birthdate, id_type)
+        INSERT INTO loan_applications (id, merchant_id, requested_principal_centavos, home_address, birthdate, id_type, created_at)
         VALUES (${id}, ${merchant.id}, ${input.requestedPrincipalCentavos},
-          ${input.homeAddress}, ${input.birthdate}::date, ${input.idType})
+          ${input.homeAddress}, ${input.birthdate}, ${input.idType}, UTC_TIMESTAMP(3))
       `;
       for (const document of documents) {
         await manager.sql`
@@ -272,7 +281,7 @@ export class LendingService {
 
   async offer(lenderId: string, id: string, offer: LoanOffer) {
     const owner = { lenderId };
-    return this.database.transaction(async (manager) => {
+    return this.database.transaction('READ COMMITTED', async (manager) => {
       const application = await findApplication(manager, id, owner, true);
       if (application.status !== 'pending') {
         if (
@@ -312,7 +321,7 @@ export class LendingService {
         UPDATE loan_applications
         SET status = 'offered', offered_principal_centavos = ${offer.principalCentavos},
           total_repayment_centavos = ${offer.totalRepaymentCentavos},
-          daily_deduction_basis_points = ${terms.dailyDeductionBasisPoints}, decided_at = CURRENT_TIMESTAMP
+          daily_deduction_basis_points = ${terms.dailyDeductionBasisPoints}, decided_at = UTC_TIMESTAMP(3)
         WHERE id = ${id}
       `;
       return applicationSummary(await findApplication(manager, id, owner));
@@ -321,7 +330,7 @@ export class LendingService {
 
   reject(lenderId: string, id: string) {
     const owner = { lenderId };
-    return this.database.transaction(async (manager) => {
+    return this.database.transaction('READ COMMITTED', async (manager) => {
       const application = await findApplication(manager, id, owner, true);
       if (application.status === 'rejected') {
         return applicationSummary(application);
@@ -331,14 +340,14 @@ export class LendingService {
           'Only a pending application can be rejected.',
         );
       }
-      await manager.sql`UPDATE loan_applications SET status = 'rejected', decided_at = CURRENT_TIMESTAMP WHERE id = ${id}`;
+      await manager.sql`UPDATE loan_applications SET status = 'rejected', decided_at = UTC_TIMESTAMP(3) WHERE id = ${id}`;
       return applicationSummary(await findApplication(manager, id, owner));
     });
   }
 
   accept(merchantId: string, id: string) {
     const owner = { merchantId };
-    return this.database.transaction(async (manager) => {
+    return this.database.transaction('READ COMMITTED', async (manager) => {
       const application = await findApplication(manager, id, owner, true);
       if (
         application.status === 'accepted' ||
@@ -349,21 +358,19 @@ export class LendingService {
       if (application.status !== 'offered') {
         throw new ConflictException('Only an offered loan can be accepted.');
       }
-      await manager.sql`UPDATE loan_applications SET status = 'accepted', accepted_at = CURRENT_TIMESTAMP WHERE id = ${id}`;
+      await manager.sql`UPDATE loan_applications SET status = 'accepted', accepted_at = UTC_TIMESTAMP(3) WHERE id = ${id}`;
       return applicationSummary(await findApplication(manager, id, owner));
     });
   }
 
   disburse(lenderId: string, id: string, input: Disbursement) {
     const owner = { lenderId };
-    return this.database.transaction(async (manager) => {
+    return this.database.transaction('READ COMMITTED', async (manager) => {
       const candidate = await findApplication(manager, id, owner);
       await manager.sql`SELECT id FROM merchant_signups WHERE id = ${candidate.merchant_id} FOR UPDATE`;
       const application = await findApplication(manager, id, owner, true);
       if (application.status === 'disbursed') {
-        const [existing] = await manager.sql<RecordedDisbursement[]>`
-          SELECT method, reference, recorded_at AS "recordedAt" FROM loan_disbursements WHERE application_id = ${id}
-        `;
+        const existing = await findDisbursement(manager, id);
         if (
           existing.method !== input.method ||
           existing.reference !== input.reference
@@ -379,11 +386,11 @@ export class LendingService {
           'The merchant must accept the offer before disbursement.',
         );
       }
-      const [disbursement] = await manager.sql<RecordedDisbursement[]>`
-        INSERT INTO loan_disbursements (application_id, method, reference)
-        VALUES (${id}, ${input.method}, ${input.reference})
-        RETURNING method, reference, recorded_at AS "recordedAt"
+      await manager.sql`
+        INSERT INTO loan_disbursements (application_id, method, reference, recorded_at)
+        VALUES (${id}, ${input.method}, ${input.reference}, UTC_TIMESTAMP(3))
       `;
+      const disbursement = await findDisbursement(manager, id);
       await manager.sql`UPDATE loan_applications SET status = 'disbursed' WHERE id = ${id}`;
       return {
         ...applicationSummary(await findApplication(manager, id, owner)),

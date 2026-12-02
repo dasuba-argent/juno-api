@@ -47,12 +47,12 @@ describe('Juno API (e2e)', () => {
   beforeAll(async () => {
     const url = process.env.TEST_DATABASE_URL;
     if (!url) {
-      throw new Error(
-        'Set TEST_DATABASE_URL to a disposable PostgreSQL server.',
-      );
+      throw new Error('Set TEST_DATABASE_URL to a disposable MySQL server.');
     }
-    admin = await new DataSource({ type: 'postgres', url }).initialize();
-    await admin.query(`CREATE DATABASE "${testDatabase}"`);
+    admin = await new DataSource({ type: 'mysql', url }).initialize();
+    await admin.query(
+      `CREATE DATABASE ${admin.driver.escape(testDatabase)} CHARACTER SET utf8mb4`,
+    );
 
     const testUrl = new URL(url);
     testUrl.pathname = `/${testDatabase}`;
@@ -106,7 +106,9 @@ describe('Juno API (e2e)', () => {
     try {
       await app?.close();
       if (admin) {
-        await admin.query(`DROP DATABASE IF EXISTS "${testDatabase}"`);
+        await admin.query(
+          `DROP DATABASE IF EXISTS ${admin.driver.escape(testDatabase)}`,
+        );
       }
     } finally {
       await admin?.destroy();
@@ -496,13 +498,13 @@ describe('Juno API (e2e)', () => {
       await database.sql`
         INSERT INTO merchant_qr_sales (id, merchant_id, reference, amount_centavos, received_at)
         VALUES (${randomUUID()}, ${merchantId}, ${`loan-test-sale-${index}`}, 10000,
-          (((CURRENT_TIMESTAMP AT TIME ZONE 'Asia/Manila')::date - ${offset}::int) + TIME '08:00') AT TIME ZONE 'Asia/Manila')
+          TIMESTAMP(DATE_SUB(DATE(DATE_ADD(UTC_TIMESTAMP(3), INTERVAL 8 HOUR)), INTERVAL ${offset} DAY)))
       `;
     }
     await offerLoan().expect(409);
     await database.sql`
       INSERT INTO merchant_qr_sales (id, merchant_id, reference, amount_centavos, received_at)
-      VALUES (${randomUUID()}, ${merchantId}, 'loan-test-sale-seventh', 10000, CURRENT_TIMESTAMP - INTERVAL '7 days')
+      VALUES (${randomUUID()}, ${merchantId}, 'loan-test-sale-seventh', 10000, UTC_TIMESTAMP(3) - INTERVAL 7 DAY)
     `;
 
     const offered = await offerLoan().expect(200);
@@ -553,8 +555,8 @@ describe('Juno API (e2e)', () => {
     });
     await database.sql`
       INSERT INTO loan_repayments (id, application_id, reference, amount_centavos, applied_at)
-      VALUES (${randomUUID()}, ${id}, 'settlement-first', 3000, CURRENT_TIMESTAMP - INTERVAL '2 days'),
-        (${randomUUID()}, ${id}, 'settlement-second', 5000, CURRENT_TIMESTAMP - INTERVAL '1 day')
+      VALUES (${randomUUID()}, ${id}, 'settlement-first', 3000, UTC_TIMESTAMP(3) - INTERVAL 2 DAY),
+        (${randomUUID()}, ${id}, 'settlement-second', 5000, UTC_TIMESTAMP(3) - INTERVAL 1 DAY)
     `;
     const afterPayment = await readOverview().expect(200);
     expect(afterPayment.body).toMatchObject({

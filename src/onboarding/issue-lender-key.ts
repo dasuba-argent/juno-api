@@ -1,3 +1,4 @@
+import '../load-local-env.js';
 import 'reflect-metadata';
 import { randomUUID } from 'node:crypto';
 import { NestFactory } from '@nestjs/core';

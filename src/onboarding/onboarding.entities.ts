@@ -1,8 +1,8 @@
-import { Column, CreateDateColumn, Entity, PrimaryColumn } from 'typeorm';
+import { Column, Entity, PrimaryColumn } from 'typeorm';
 
 @Entity('lenders')
 export class Lender {
-  @PrimaryColumn('uuid')
+  @PrimaryColumn('char', { length: 36 })
   id: string;
 
   @Column('varchar')
@@ -17,25 +17,25 @@ export class LenderApiKey {
   @PrimaryColumn('varchar')
   id: string;
 
-  @Column('uuid', { name: 'lender_id' })
+  @Column('char', { name: 'lender_id', length: 36 })
   lenderId: string;
 
   @Column('varchar', { select: false })
   hash: string;
 
-  @Column('timestamptz', { name: 'expires_at' })
+  @Column('datetime', { precision: 3, name: 'expires_at' })
   expiresAt: Date;
 
-  @Column('timestamptz', { name: 'revoked_at', nullable: true })
+  @Column('datetime', { precision: 3, name: 'revoked_at', nullable: true })
   revokedAt: Date | null;
 }
 
 @Entity('merchant_invites')
 export class MerchantInvite {
-  @PrimaryColumn('uuid')
+  @PrimaryColumn('char', { length: 36 })
   id: string;
 
-  @Column('uuid', { name: 'lender_id' })
+  @Column('char', { name: 'lender_id', length: 36 })
   lenderId: string;
 
   @Column('varchar', { name: 'token_hash', select: false })
@@ -44,19 +44,19 @@ export class MerchantInvite {
   @Column('varchar')
   mobile: string;
 
-  @Column('timestamptz', { name: 'expires_at' })
+  @Column('datetime', { precision: 3, name: 'expires_at' })
   expiresAt: Date;
 }
 
 @Entity('merchant_signups')
 export class MerchantSignup {
-  @PrimaryColumn('uuid')
+  @PrimaryColumn('char', { length: 36 })
   id: string;
 
-  @Column('uuid', { name: 'invite_id' })
+  @Column('char', { name: 'invite_id', length: 36 })
   inviteId: string;
 
-  @Column('uuid', { name: 'lender_id' })
+  @Column('char', { name: 'lender_id', length: 36 })
   lenderId: string;
 
   @Column('varchar', { name: 'full_name' })
@@ -71,10 +71,10 @@ export class MerchantSignup {
   @Column('varchar')
   mobile: string;
 
-  @CreateDateColumn({ name: 'created_at', type: 'timestamptz' })
+  @Column('datetime', { precision: 3, name: 'created_at' })
   createdAt: Date;
 
-  @Column('timestamptz', { name: 'approved_at', nullable: true })
+  @Column('datetime', { precision: 3, name: 'approved_at', nullable: true })
   approvedAt: Date | null;
 
   @Column('varchar', { name: 'approved_by_key_id', nullable: true })
