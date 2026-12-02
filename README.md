@@ -114,6 +114,16 @@ The sales and repayment tables provide the inputs for eligibility and loan balan
 
 Portfolio totals are decimal strings in centavos so sums retain their precision. Individual payments and configured loan terms use integer centavos. The overview includes outstanding obligations once a disbursement has been recorded. Totals update from recorded sales and repayments, and the reported outstanding amount falls when a repayment is applied.
 
+### Merchant wallet
+
+Use the merchant access token for `GET /merchant/wallet/balance` and `GET /merchant/wallet/transactions`. The API derives the wallet account from the signed-in merchant. Balances and transaction amounts are integer centavos. For history, pass `limit` (1–100) and use `nextBeforeId` as `beforeId` for the next page.
+
+For staging, set `JUNO_WALLET_FUNCTION_ARN` to the output of the Juno Wallet stack. Grant the Juno API role `lambda:InvokeFunction` on that ARN. The wallet Lambda owns its database connection.
+
+For local development, run `npm run start:local` in the separate `juno-wallet` checkout. Set `NODE_ENV=development`, `JUNO_WALLET_LOCAL_PORT`, and `JUNO_WALLET_LOCAL_TOKEN` in the API environment. The port and token match the wallet server config. Database credentials stay with the wallet service. Wallet routes return 503 when no wallet service is configured or available.
+
+These routes read wallet balances and history. Settlement will post credits when funded proceeds are available.
+
 ## Project setup
 
 ```bash

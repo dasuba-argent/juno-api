@@ -1,0 +1,1431 @@
+{
+  "info": {
+    "name": "Juno API",
+    "description": "Requests for the routes currently implemented in juno-api.\n\nSet baseUrl to your running API. Generate a local lender key with `npm run lender:key -- cerium \"Cerium Lending\"` after building and migrating, then set lenderApiKey in Postman.\n\nStart with Merchant onboarding. The invite and signup requests save inviteToken and merchantId automatically. For mock sign-in, enable the API's mock verification settings, use an allowlisted test mobile, and set mockCode. The verification request saves merchantAccessToken automatically. If using an identity provider, paste its merchant access token instead.\n\nThe loan application request requires two sample files and saves loanApplicationId after submission. Use fictional applicant details and sample documents. A loan offer requires sales recorded on seven distinct Philippine dates. QR collection and settlement requests are outside this collection. Run rejection only as an alternative to making an offer.\n\nAmounts in request bodies are integer centavos. Deduction rates are in basis points.",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "item": [
+    {
+      "name": "System",
+      "description": "Check that the local API is running.",
+      "item": [
+        {
+          "name": "Check API",
+          "request": {
+            "method": "GET",
+            "description": "The starter route returns Hello World!",
+            "url": {
+              "raw": "{{baseUrl}}/",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": []
+            },
+            "auth": {
+              "type": "noauth"
+            },
+            "header": []
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Returns HTTP 200\", function () {",
+                  "    pm.response.to.have.status(200);",
+                  "});"
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "Merchant onboarding",
+      "description": "Create a lender invite, submit a signup for the same mobile number, then approve it.",
+      "item": [
+        {
+          "name": "Create merchant invite",
+          "request": {
+            "method": "POST",
+            "description": "Creates a 24-hour single-use invite and saves the token as inviteToken.",
+            "url": {
+              "raw": "{{baseUrl}}/lender/merchant-invites",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "lender",
+                "merchant-invites"
+              ]
+            },
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{lenderApiKey}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json",
+                "type": "text"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"mobile\": \"{{mobile}}\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Returns HTTP 201\", function () {",
+                  "    pm.response.to.have.status(201);",
+                  "});",
+                  "",
+                  "if (pm.response.code === 201) {",
+                  "    const value = pm.response.json().token;",
+                  "    if (typeof value === \"string\" && value.length > 0) {",
+                  "        pm.collectionVariables.set(\"inviteToken\", value);",
+                  "    }",
+                  "}"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Submit merchant signup",
+          "request": {
+            "method": "POST",
+            "description": "Use the mobile number from the invite. The response saves the signup ID as merchantId.",
+            "url": {
+              "raw": "{{baseUrl}}/merchant/signups",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "merchant",
+                "signups"
+              ]
+            },
+            "auth": {
+              "type": "noauth"
+            },
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json",
+                "type": "text"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"inviteToken\": \"{{inviteToken}}\",\n  \"mobile\": \"{{mobile}}\",\n  \"fullName\": \"Amihan Example\",\n  \"storeName\": \"Amihan Sari-Sari Store\",\n  \"storeAddress\": \"Sample market stall\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Returns HTTP 201\", function () {",
+                  "    pm.response.to.have.status(201);",
+                  "});",
+                  "",
+                  "if (pm.response.code === 201) {",
+                  "    const value = pm.response.json().id;",
+                  "    if (typeof value === \"string\" && value.length > 0) {",
+                  "        pm.collectionVariables.set(\"merchantId\", value);",
+                  "    }",
+                  "}"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "List merchant signups",
+          "request": {
+            "method": "GET",
+            "description": "List signups in the authenticated lender's network.",
+            "url": {
+              "raw": "{{baseUrl}}/lender/merchants?status=pending&limit=25",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "lender",
+                "merchants"
+              ],
+              "query": [
+                {
+                  "key": "status",
+                  "value": "pending",
+                  "disabled": false,
+                  "description": "Pass pending or approved, or disable the filter."
+                },
+                {
+                  "key": "limit",
+                  "value": "25",
+                  "disabled": false,
+                  "description": "Page size from 1 to 100."
+                },
+                {
+                  "key": "after",
+                  "value": "{{merchantsAfter}}",
+                  "disabled": true,
+                  "description": "Use nextAfter from the previous page."
+                }
+              ]
+            },
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{lenderApiKey}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "header": []
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Returns HTTP 200\", function () {",
+                  "    pm.response.to.have.status(200);",
+                  "});"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "View merchant signup",
+          "request": {
+            "method": "GET",
+            "description": "Read the signup identified by merchantId.",
+            "url": {
+              "raw": "{{baseUrl}}/lender/merchants/{{merchantId}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "lender",
+                "merchants",
+                "{{merchantId}}"
+              ]
+            },
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{lenderApiKey}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "header": []
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Returns HTTP 200\", function () {",
+                  "    pm.response.to.have.status(200);",
+                  "});"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Approve merchant signup",
+          "request": {
+            "method": "POST",
+            "description": "Approves the signup. Repeating the request returns the existing approval.",
+            "url": {
+              "raw": "{{baseUrl}}/lender/merchants/{{merchantId}}/approve",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "lender",
+                "merchants",
+                "{{merchantId}}",
+                "approve"
+              ]
+            },
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{lenderApiKey}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "header": []
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Returns HTTP 200\", function () {",
+                  "    pm.response.to.have.status(200);",
+                  "});"
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "Merchant sign-in",
+      "description": "Verify an allowlisted test number and sign in, or supply an external identity provider's access token.",
+      "item": [
+        {
+          "name": "Verify test mobile",
+          "request": {
+            "method": "POST",
+            "description": "Requires mock mode. Send the configured six-digit code as a string. Saves the 15-minute token as merchantAccessToken.",
+            "url": {
+              "raw": "{{baseUrl}}/merchant/mobile-verifications/mock",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "merchant",
+                "mobile-verifications",
+                "mock"
+              ]
+            },
+            "auth": {
+              "type": "noauth"
+            },
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json",
+                "type": "text"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"mobile\": \"{{mobile}}\",\n  \"code\": \"{{mockCode}}\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Returns HTTP 200\", function () {",
+                  "    pm.response.to.have.status(200);",
+                  "});",
+                  "",
+                  "if (pm.response.code === 200) {",
+                  "    const value = pm.response.json().accessToken;",
+                  "    if (typeof value === \"string\" && value.length > 0) {",
+                  "        pm.collectionVariables.set(\"merchantAccessToken\", value);",
+                  "    }",
+                  "}"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Sign in as merchant",
+          "request": {
+            "method": "POST",
+            "description": "Binds an authenticated mobile number to an existing signup.",
+            "url": {
+              "raw": "{{baseUrl}}/merchant/login",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "merchant",
+                "login"
+              ]
+            },
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{merchantAccessToken}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "header": []
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Returns HTTP 200\", function () {",
+                  "    pm.response.to.have.status(200);",
+                  "});"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Get my merchant profile",
+          "request": {
+            "method": "GET",
+            "description": "Returns the merchant's own profile and current signup status.",
+            "url": {
+              "raw": "{{baseUrl}}/merchant/me",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "merchant",
+                "me"
+              ]
+            },
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{merchantAccessToken}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "header": []
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Returns HTTP 200\", function () {",
+                  "    pm.response.to.have.status(200);",
+                  "});"
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "Loan workflow",
+      "description": "Set terms, submit an application and sample documents, make an eligible offer, accept it, and record the completed external disbursement.",
+      "item": [
+        {
+          "name": "Get lender loan terms",
+          "request": {
+            "method": "GET",
+            "description": "Returns the lender's terms or null before they are configured.",
+            "url": {
+              "raw": "{{baseUrl}}/lender/loan-terms",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "lender",
+                "loan-terms"
+              ]
+            },
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{lenderApiKey}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "header": []
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Returns HTTP 200\", function () {",
+                  "    pm.response.to.have.status(200);",
+                  "});"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Set lender loan terms",
+          "request": {
+            "method": "PUT",
+            "description": "Sets the maximum principal to ₱25,000 and the daily deduction rate to 10%.",
+            "url": {
+              "raw": "{{baseUrl}}/lender/loan-terms",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "lender",
+                "loan-terms"
+              ]
+            },
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{lenderApiKey}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json",
+                "type": "text"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"maximumPrincipalCentavos\": 2500000,\n  \"dailyDeductionBasisPoints\": 1000\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Returns HTTP 200\", function () {",
+                  "    pm.response.to.have.status(200);",
+                  "});"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Submit loan application",
+          "request": {
+            "method": "POST",
+            "description": "Use an approved merchant. Select one identity file and one business permit file in Body → form-data. Each file must be a PDF, JPEG, or PNG up to 2 MiB. The response saves loanApplicationId.",
+            "url": {
+              "raw": "{{baseUrl}}/merchant/loan-applications",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "merchant",
+                "loan-applications"
+              ]
+            },
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{merchantAccessToken}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "header": [],
+            "body": {
+              "mode": "formdata",
+              "formdata": [
+                {
+                  "key": "requestedPrincipalCentavos",
+                  "value": "1000000",
+                  "type": "text"
+                },
+                {
+                  "key": "homeAddress",
+                  "value": "Sample address",
+                  "type": "text"
+                },
+                {
+                  "key": "birthdate",
+                  "value": "1995-04-21",
+                  "type": "text"
+                },
+                {
+                  "key": "idType",
+                  "value": "Government ID",
+                  "type": "text"
+                },
+                {
+                  "key": "identity",
+                  "type": "file",
+                  "src": []
+                },
+                {
+                  "key": "businessPermit",
+                  "type": "file",
+                  "src": []
+                }
+              ]
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Returns HTTP 201\", function () {",
+                  "    pm.response.to.have.status(201);",
+                  "});",
+                  "",
+                  "if (pm.response.code === 201) {",
+                  "    const value = pm.response.json().id;",
+                  "    if (typeof value === \"string\" && value.length > 0) {",
+                  "        pm.collectionVariables.set(\"loanApplicationId\", value);",
+                  "    }",
+                  "}"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "List my loan applications",
+          "request": {
+            "method": "GET",
+            "description": "Lists the signed-in merchant's applications.",
+            "url": {
+              "raw": "{{baseUrl}}/merchant/loan-applications?limit=25",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "merchant",
+                "loan-applications"
+              ],
+              "query": [
+                {
+                  "key": "status",
+                  "value": "pending",
+                  "disabled": true,
+                  "description": "Pass pending, offered, rejected, accepted, or disbursed."
+                },
+                {
+                  "key": "limit",
+                  "value": "25",
+                  "disabled": false,
+                  "description": "Page size from 1 to 100."
+                },
+                {
+                  "key": "after",
+                  "value": "{{applicationsAfter}}",
+                  "disabled": true,
+                  "description": "Use nextAfter from the previous page."
+                }
+              ]
+            },
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{merchantAccessToken}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "header": []
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Returns HTTP 200\", function () {",
+                  "    pm.response.to.have.status(200);",
+                  "});"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "List lender loan applications",
+          "request": {
+            "method": "GET",
+            "description": "Lists applications from the lender's network.",
+            "url": {
+              "raw": "{{baseUrl}}/lender/loan-applications?limit=25",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "lender",
+                "loan-applications"
+              ],
+              "query": [
+                {
+                  "key": "status",
+                  "value": "pending",
+                  "disabled": true,
+                  "description": "Pass pending, offered, rejected, accepted, or disbursed."
+                },
+                {
+                  "key": "limit",
+                  "value": "25",
+                  "disabled": false,
+                  "description": "Page size from 1 to 100."
+                },
+                {
+                  "key": "after",
+                  "value": "{{applicationsAfter}}",
+                  "disabled": true,
+                  "description": "Use nextAfter from the previous page."
+                }
+              ]
+            },
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{lenderApiKey}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "header": []
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Returns HTTP 200\", function () {",
+                  "    pm.response.to.have.status(200);",
+                  "});"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Review loan application",
+          "request": {
+            "method": "GET",
+            "description": "Review submitted KYC, qualifying sales days, offer terms, and disbursement.",
+            "url": {
+              "raw": "{{baseUrl}}/lender/loan-applications/{{loanApplicationId}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "lender",
+                "loan-applications",
+                "{{loanApplicationId}}"
+              ]
+            },
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{lenderApiKey}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "header": []
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Returns HTTP 200\", function () {",
+                  "    pm.response.to.have.status(200);",
+                  "});"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Download KYC document",
+          "request": {
+            "method": "GET",
+            "description": "Set documentKind to identity or businessPermit. Use Send and Download to save the file.",
+            "url": {
+              "raw": "{{baseUrl}}/lender/loan-applications/{{loanApplicationId}}/documents/{{documentKind}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "lender",
+                "loan-applications",
+                "{{loanApplicationId}}",
+                "documents",
+                "{{documentKind}}"
+              ]
+            },
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{lenderApiKey}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "header": []
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Returns HTTP 200\", function () {",
+                  "    pm.response.to.have.status(200);",
+                  "});"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Make loan offer",
+          "request": {
+            "method": "POST",
+            "description": "Requires an eligible pending application, configured terms, and sales on seven distinct Philippine dates. The example offers ₱9,000 with ₱9,500 total repayment.",
+            "url": {
+              "raw": "{{baseUrl}}/lender/loan-applications/{{loanApplicationId}}/offer",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "lender",
+                "loan-applications",
+                "{{loanApplicationId}}",
+                "offer"
+              ]
+            },
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{lenderApiKey}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json",
+                "type": "text"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"principalCentavos\": 900000,\n  \"totalRepaymentCentavos\": 950000\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Returns HTTP 200\", function () {",
+                  "    pm.response.to.have.status(200);",
+                  "});"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Accept loan offer",
+          "request": {
+            "method": "POST",
+            "description": "Accept the merchant's own offer.",
+            "url": {
+              "raw": "{{baseUrl}}/merchant/loan-applications/{{loanApplicationId}}/accept",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "merchant",
+                "loan-applications",
+                "{{loanApplicationId}}",
+                "accept"
+              ]
+            },
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{merchantAccessToken}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "header": []
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Returns HTTP 200\", function () {",
+                  "    pm.response.to.have.status(200);",
+                  "});"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Record loan disbursement",
+          "request": {
+            "method": "POST",
+            "description": "Record an accepted offer after the lender has already disbursed funds. Allowed methods are bankTransfer, eWallet, and cash.",
+            "url": {
+              "raw": "{{baseUrl}}/lender/loan-applications/{{loanApplicationId}}/disbursement",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "lender",
+                "loan-applications",
+                "{{loanApplicationId}}",
+                "disbursement"
+              ]
+            },
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{lenderApiKey}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json",
+                "type": "text"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"method\": \"cash\",\n  \"reference\": \"{{disbursementReference}}\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Returns HTTP 200\", function () {",
+                  "    pm.response.to.have.status(200);",
+                  "});"
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "Alternative loan decision",
+      "description": "Use this instead of making an offer for the same pending application.",
+      "item": [
+        {
+          "name": "Reject loan application",
+          "request": {
+            "method": "POST",
+            "description": "Reject a pending application in the lender's network.",
+            "url": {
+              "raw": "{{baseUrl}}/lender/loan-applications/{{loanApplicationId}}/reject",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "lender",
+                "loan-applications",
+                "{{loanApplicationId}}",
+                "reject"
+              ]
+            },
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{lenderApiKey}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "header": []
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Returns HTTP 200\", function () {",
+                  "    pm.response.to.have.status(200);",
+                  "});"
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "Lender portfolio",
+      "description": "Read portfolio totals and merchant activity for the authenticated lender.",
+      "item": [
+        {
+          "name": "Get lender overview",
+          "request": {
+            "method": "GET",
+            "description": "Returns network totals, review counts, active loan balances, and current lender terms.",
+            "url": {
+              "raw": "{{baseUrl}}/lender/overview",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "lender",
+                "overview"
+              ]
+            },
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{lenderApiKey}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "header": []
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Returns HTTP 200\", function () {",
+                  "    pm.response.to.have.status(200);",
+                  "});"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "List merchant sales and repayments",
+          "request": {
+            "method": "GET",
+            "description": "Returns per-merchant financial totals as strings in centavos.",
+            "url": {
+              "raw": "{{baseUrl}}/lender/sales-and-repayments?limit=25",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "lender",
+                "sales-and-repayments"
+              ],
+              "query": [
+                {
+                  "key": "limit",
+                  "value": "25",
+                  "disabled": false,
+                  "description": "Page size from 1 to 100."
+                },
+                {
+                  "key": "after",
+                  "value": "{{portfolioAfter}}",
+                  "disabled": true,
+                  "description": "Use nextAfter from the previous page."
+                }
+              ]
+            },
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{lenderApiKey}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "header": []
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Returns HTTP 200\", function () {",
+                  "    pm.response.to.have.status(200);",
+                  "});"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Get merchant activity",
+          "request": {
+            "method": "GET",
+            "description": "Returns two independently paginated histories for QR payments and loan repayments.",
+            "url": {
+              "raw": "{{baseUrl}}/lender/merchants/{{merchantId}}/activity?limit=25",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "lender",
+                "merchants",
+                "{{merchantId}}",
+                "activity"
+              ],
+              "query": [
+                {
+                  "key": "limit",
+                  "value": "25",
+                  "disabled": false,
+                  "description": "Page size from 1 to 100."
+                },
+                {
+                  "key": "salesAfter",
+                  "value": "{{salesAfter}}",
+                  "disabled": true,
+                  "description": "Use nextSalesAfter for the next sales page."
+                },
+                {
+                  "key": "repaymentsAfter",
+                  "value": "{{repaymentsAfter}}",
+                  "disabled": true,
+                  "description": "Use nextRepaymentsAfter for the next repayments page."
+                }
+              ]
+            },
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{lenderApiKey}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "header": []
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Returns HTTP 200\", function () {",
+                  "    pm.response.to.have.status(200);",
+                  "});"
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "Merchant wallet",
+      "description": "Read the available balance and transaction history for the signed-in merchant. Requires a configured wallet service.",
+      "item": [
+        {
+          "name": "Get available wallet balance",
+          "request": {
+            "method": "GET",
+            "description": "Returns availableCentavos for the signed-in merchant.",
+            "url": {
+              "raw": "{{baseUrl}}/merchant/wallet/balance",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "merchant",
+                "wallet",
+                "balance"
+              ]
+            },
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{merchantAccessToken}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "header": []
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Returns HTTP 200\", function () {",
+                  "    pm.response.to.have.status(200);",
+                  "});"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "List wallet transactions",
+          "request": {
+            "method": "GET",
+            "description": "Read wallet history. Use nextBeforeId on the next request.",
+            "url": {
+              "raw": "{{baseUrl}}/merchant/wallet/transactions?limit=20",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "merchant",
+                "wallet",
+                "transactions"
+              ],
+              "query": [
+                {
+                  "key": "limit",
+                  "value": "20",
+                  "disabled": false,
+                  "description": "Page size from 1 to 100."
+                },
+                {
+                  "key": "beforeId",
+                  "value": "{{walletBeforeId}}",
+                  "disabled": true,
+                  "description": "Use nextBeforeId from the prior page."
+                }
+              ]
+            },
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{merchantAccessToken}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "header": []
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Returns HTTP 200\", function () {",
+                  "    pm.response.to.have.status(200);",
+                  "});"
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    }
+  ],
+  "variable": [
+    {
+      "key": "baseUrl",
+      "value": "http://127.0.0.1:3000",
+      "type": "string",
+      "description": "API origin without a trailing slash."
+    },
+    {
+      "key": "lenderApiKey",
+      "value": "",
+      "type": "string",
+      "description": "Server-side lender key. Keep the real value private."
+    },
+    {
+      "key": "mobile",
+      "value": "09171230001",
+      "type": "string",
+      "description": "Fictional test merchant number. Use an allowlisted number for mock verification."
+    },
+    {
+      "key": "mockCode",
+      "value": "",
+      "type": "string",
+      "description": "The six-digit value configured in JUNO_MERCHANT_MOCK_CODE."
+    },
+    {
+      "key": "inviteToken",
+      "value": "",
+      "type": "string",
+      "description": "Set by Create merchant invite."
+    },
+    {
+      "key": "merchantId",
+      "value": "",
+      "type": "string",
+      "description": "Set by Submit merchant signup."
+    },
+    {
+      "key": "merchantAccessToken",
+      "value": "",
+      "type": "string",
+      "description": "Set by Verify test mobile, or paste an identity provider access token."
+    },
+    {
+      "key": "loanApplicationId",
+      "value": "",
+      "type": "string",
+      "description": "Set by Submit loan application."
+    },
+    {
+      "key": "documentKind",
+      "value": "identity",
+      "type": "string",
+      "description": "Use identity or businessPermit."
+    },
+    {
+      "key": "disbursementReference",
+      "value": "demo-cash-receipt-1",
+      "type": "string",
+      "description": "Reference for the recorded external disbursement."
+    },
+    {
+      "key": "merchantsAfter",
+      "value": "",
+      "type": "string",
+      "description": "Pagination cursor from List merchant signups."
+    },
+    {
+      "key": "applicationsAfter",
+      "value": "",
+      "type": "string",
+      "description": "Pagination cursor from the application lists."
+    },
+    {
+      "key": "portfolioAfter",
+      "value": "",
+      "type": "string",
+      "description": "Pagination cursor from List merchant sales and repayments."
+    },
+    {
+      "key": "salesAfter",
+      "value": "",
+      "type": "string",
+      "description": "Sales cursor from Get merchant activity."
+    },
+    {
+      "key": "repaymentsAfter",
+      "value": "",
+      "type": "string",
+      "description": "Repayments cursor from Get merchant activity."
+    },
+    {
+      "key": "walletBeforeId",
+      "value": "",
+      "type": "string",
+      "description": "Pagination cursor from List wallet transactions."
+    }
+  ]
+}
