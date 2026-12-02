@@ -8,8 +8,10 @@ import { InitialOnboarding1764590400000 } from './initial-onboarding.migration.j
 
 export function databaseOptions(): DataSourceOptions {
   const url = process.env.DATABASE_URL;
-  if (!url) {
-    throw new Error('DATABASE_URL is required.');
+  if (!url?.trim()) {
+    throw new Error(
+      'DATABASE_URL is required. Export it or put it in .env using .env.example.',
+    );
   }
 
   return {

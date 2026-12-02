@@ -1,3 +1,4 @@
+import '../load-local-env.js';
 import 'reflect-metadata';
 import { createDataSource } from './data-source.js';
 

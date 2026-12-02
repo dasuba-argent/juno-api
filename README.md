@@ -27,9 +27,13 @@ Juno’s NestJS API. The API supports lender invitations, merchant signup review
 
 ### Merchant onboarding
 
-Set `DATABASE_URL` to the Juno application PostgreSQL database. An operator with schema permissions runs the migration before starting the API.
+Set `DATABASE_URL` to the Juno application PostgreSQL database. For local development, copy `.env.example` to `.env` and replace the URL with your PostgreSQL connection. The API, migration command, and lender key command read `.env` from the project directory. Exported environment values take precedence.
+
+An operator with schema permissions runs the migration before starting the API.
 
 ```bash
+cp -n .env.example .env
+# Edit DATABASE_URL in .env before running the commands below.
 npm ci
 npm run build
 npm run db:migrate

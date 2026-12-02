@@ -1,3 +1,4 @@
+import './load-local-env.js';
 import { NestFactory } from '@nestjs/core';
 import { AppModule, ObserveInstrument } from './app.module.js';
 
