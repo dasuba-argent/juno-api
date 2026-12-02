@@ -1,13 +1,18 @@
 import { Column, Entity, PrimaryColumn } from 'typeorm';
 
+const identityText = {
+  to: (value: string) => Buffer.from(value),
+  from: (value: Buffer) => value.toString('utf8'),
+};
+
 @Entity('merchant_identities')
 export class MerchantIdentity {
-  @PrimaryColumn('uuid', { name: 'merchant_id' })
+  @PrimaryColumn('char', { name: 'merchant_id', length: 36 })
   merchantId: string;
 
-  @Column('varchar')
+  @Column('varbinary', { length: 1020, transformer: identityText })
   issuer: string;
 
-  @Column('varchar')
+  @Column('varbinary', { length: 1020, transformer: identityText })
   subject: string;
 }

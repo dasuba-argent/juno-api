@@ -27,9 +27,11 @@ Juno’s NestJS API. The API supports lender invitations, merchant signup review
 
 ### Merchant onboarding
 
-Set `DATABASE_URL` to the Juno application PostgreSQL database. For local development, copy `.env.example` to `.env` and replace the URL with your PostgreSQL connection. The API, migration command, and lender key command read `.env` from the project directory. Exported environment values take precedence.
+Set `DATABASE_URL` to the Juno application MySQL database. For local development, copy `.env.example` to `.env` and replace the URL with your MySQL connection. The API, migration command, and lender key command read `.env` from the project directory. Exported environment values take precedence.
 
-An operator with schema permissions runs the migration before starting the API.
+On staging, provision a dedicated `juno_stg` database and Juno credentials with access only to that database. Juno can use the same MySQL server as Phoenix staging. Set `DATABASE_CA_PATH` to the AWS RDS CA bundle to enable TLS with certificate and hostname verification. An operator with schema permissions runs the migration before starting the API.
+
+These migrations create the MySQL schema. If an existing PostgreSQL environment holds Juno records, move that data separately when cutting over.
 
 ```bash
 cp -n .env.example .env
@@ -138,8 +140,8 @@ $ npm run start:prod
 $ npm run test
 
 # e2e tests
-# Use a disposable PostgreSQL server and a user that can create and drop a database.
-$ TEST_DATABASE_URL=postgresql://user:password@localhost:5432/postgres npm run test:e2e
+# Use a disposable MySQL server and a user that can create and drop a database.
+$ TEST_DATABASE_URL=mysql://user:password@localhost:3306/mysql npm run test:e2e
 
 # test coverage
 $ npm run test:cov

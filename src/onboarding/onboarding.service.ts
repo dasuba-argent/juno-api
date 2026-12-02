@@ -77,19 +77,24 @@ export class OnboardingService {
           storeName,
           storeAddress,
           mobile,
+          createdAt: new Date(),
         });
       });
     } catch (error) {
       if (error instanceof QueryFailedError) {
         const driverError = error.driverError as {
           code?: string;
-          constraint?: string;
+          sqlMessage?: string;
         };
-        if (driverError.code === '23505') {
-          if (driverError.constraint === 'merchant_signups_invite_unique') {
+        if (driverError.code === 'ER_DUP_ENTRY') {
+          if (
+            driverError.sqlMessage?.includes('merchant_signups_invite_unique')
+          ) {
             throw new ConflictException('Invitation has already been used.');
           }
-          if (driverError.constraint === 'merchant_signups_mobile_unique') {
+          if (
+            driverError.sqlMessage?.includes('merchant_signups_mobile_unique')
+          ) {
             throw new ConflictException(
               'This mobile number already has a signup.',
             );
