@@ -369,7 +369,7 @@ describe('Juno API (e2e)', () => {
     }
   });
 
-  it('reviews lender-scoped KYC, offers after seven sales dates, and records disbursement', async () => {
+  it('reviews scoped KYC, records a loan, and accounts for sales and repayments', async () => {
     const terms = {
       maximumPrincipalCentavos: 2500000,
       dailyDeductionBasisPoints: 1000,
@@ -440,6 +440,22 @@ describe('Juno API (e2e)', () => {
     await submit().expect(409);
 
     const path = `/lender/loan-applications/${id}`;
+    const readOverview = () =>
+      client().get('/lender/overview').set('Authorization', lender);
+    const pending = await readOverview().expect(200);
+    expect(pending.body).toMatchObject({
+      pendingLoans: 1,
+      activeLoans: 0,
+      qrSalesCentavos: '0',
+      repaymentsCentavos: '0',
+      outstandingCentavos: '0',
+      maximumPrincipalCentavos: 2500000,
+      dailyDeductionBasisPoints: 1000,
+    });
+    await client()
+      .get('/lender/loan-applications?status=pending')
+      .set('Authorization', other)
+      .expect(200, { applications: [], nextAfter: null });
     await client().get(path).set('Authorization', other).expect(404);
     await client()
       .get(`${path}/documents/identity`)
@@ -525,6 +541,98 @@ describe('Juno API (e2e)', () => {
       .expect(200);
     expect(borrowerView.body).toMatchObject({
       applications: [{ id, status: 'disbursed' }],
+    });
+
+    const beforePayment = await readOverview().expect(200);
+    expect(beforePayment.body).toMatchObject({
+      pendingLoans: 0,
+      activeLoans: 1,
+      qrSalesCentavos: '80000',
+      repaymentsCentavos: '0',
+      outstandingCentavos: '950000',
+    });
+    await database.sql`
+      INSERT INTO loan_repayments (id, application_id, reference, amount_centavos, applied_at)
+      VALUES (${randomUUID()}, ${id}, 'settlement-first', 3000, CURRENT_TIMESTAMP - INTERVAL '2 days'),
+        (${randomUUID()}, ${id}, 'settlement-second', 5000, CURRENT_TIMESTAMP - INTERVAL '1 day')
+    `;
+    const afterPayment = await readOverview().expect(200);
+    expect(afterPayment.body).toMatchObject({
+      lenderName: 'Cerium Lending',
+      activeLoans: 1,
+      qrSalesCentavos: '80000',
+      repaymentsCentavos: '8000',
+      outstandingCentavos: '942000',
+      dailyDeductionBasisPoints: 1500,
+    });
+    const lenderNetwork = await client()
+      .get('/lender/sales-and-repayments')
+      .set('Authorization', lender)
+      .expect(200);
+    expect(lenderNetwork.body.merchants).toContainEqual({
+      id: merchantId,
+      storeName: 'Borrower Store',
+      qrSalesCentavos: '80000',
+      repaymentsCentavos: '8000',
+      outstandingCentavos: '942000',
+    });
+    await client()
+      .get('/lender/sales-and-repayments')
+      .set('Authorization', other)
+      .expect(200, {
+        merchants: [],
+        nextAfter: null,
+      });
+    const otherOverview = await client()
+      .get('/lender/overview')
+      .set('Authorization', other)
+      .expect(200);
+    expect(otherOverview.body).toMatchObject({
+      lenderName: 'Harbor Capital',
+      activeLoans: 0,
+      qrSalesCentavos: '0',
+      repaymentsCentavos: '0',
+      outstandingCentavos: '0',
+    });
+    const activityPath = `/lender/merchants/${merchantId}/activity`;
+    await client().get(activityPath).set('Authorization', other).expect(404);
+    const activity = await client()
+      .get(activityPath)
+      .query({ limit: 1 })
+      .set('Authorization', lender)
+      .expect(200);
+    expect(activity.body).toMatchObject({
+      merchant: { id: merchantId },
+      sales: [
+        {
+          reference: 'loan-test-sale-0',
+          businessDate: expect.stringMatching(/^\d{4}-\d{2}-\d{2}$/),
+        },
+      ],
+      repayments: [
+        {
+          applicationId: id,
+          reference: 'settlement-second',
+          amountCentavos: 5000,
+        },
+      ],
+      nextSalesAfter: expect.any(String),
+      nextRepaymentsAfter: expect.any(String),
+    });
+    const { nextSalesAfter: salesAfter, nextRepaymentsAfter: repaymentsAfter } =
+      activity.body as {
+        nextSalesAfter: string;
+        nextRepaymentsAfter: string;
+      };
+    const older = await client()
+      .get(activityPath)
+      .query({ limit: 1, salesAfter, repaymentsAfter })
+      .set('Authorization', lender)
+      .expect(200);
+    expect(older.body).toMatchObject({
+      sales: [{ reference: 'loan-test-sale-1' }],
+      repayments: [{ reference: 'settlement-first', amountCentavos: 3000 }],
+      nextRepaymentsAfter: null,
     });
   });
 

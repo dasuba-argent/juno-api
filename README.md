@@ -98,6 +98,16 @@ Approved, signed-in merchants submit applications as multipart requests to `POST
 
 The sales and repayment tables provide the inputs for eligibility and loan balances. QR collection and recording repayments are separate flows. The disbursement endpoint records funds already sent by the lender.
 
+### Lender portfolio
+
+| Method and path | Behavior |
+| --- | --- |
+| `GET /lender/overview` | Summarize the authenticated lender’s merchant network, review queue, active loan balances, QR sales, repayments, and current terms. |
+| `GET /lender/sales-and-repayments` | List lender-scoped merchant totals. Pass `nextAfter` as `after` for the next page. |
+| `GET /lender/merchants/:id/activity` | List most recent QR payments and repayments for one merchant. Continue with `salesAfter` or `repaymentsAfter` from the corresponding response cursor. Activity dates use `Asia/Manila`. |
+
+Portfolio totals are decimal strings in centavos so sums retain their precision. Individual payments and configured loan terms use integer centavos. The overview includes outstanding obligations once a disbursement has been recorded. Totals update from recorded sales and repayments, and the reported outstanding amount falls when a repayment is applied.
+
 ## Project setup
 
 ```bash
