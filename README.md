@@ -23,7 +23,7 @@
 
 ## Description
 
-Juno’s NestJS API. The first milestone supports lender invitations and merchant signup review.
+Juno’s NestJS API. The API supports lender invitations, merchant signup review, and merchant sign-in.
 
 ### Merchant onboarding
 
@@ -47,7 +47,23 @@ The key command provisions a lender on first use and issues a 90-day server-side
 | `GET /lender/merchants/:id` | Read a signup in the current lender’s network. |
 | `POST /lender/merchants/:id/approve` | Approve a signup in the lender’s network. A retry returns the existing approval. |
 
-The invite number ties the signup to the intended record. Merchant identity and mobile ownership verification are future onboarding work. Lender keys are for server-side callers. Browser sign-in will use a separate credential.
+The invite number ties the signup to the intended record. Lender keys are for server-side callers.
+
+### Merchant sign-in
+
+The merchant portal authenticates with your identity provider and sends its access token in `Authorization: Bearer <token>`. Configure the API with:
+
+- `JUNO_MERCHANT_ISSUER`, the exact HTTPS issuer in the access token.
+- `JUNO_MERCHANT_AUDIENCE`, the dedicated audience for the Juno merchant API.
+- `JUNO_MERCHANT_JWKS_URL`, the HTTPS URL of the issuer’s signing keys.
+
+Use a provider configured to issue a signed JWT with type `at+jwt` and claims `sub`, `exp`, and `phone_number` in Philippine E.164 format with `phone_number_verified: true`. The provider handles phone verification and token issuance. Apply the database migration before enabling merchant sign-in. Leaving all three settings unset keeps sign-in disabled.
+
+| Method and path | Behavior |
+| --- | --- |
+| `POST /merchant/login` | Match a verified mobile to an existing signup and bind the issuer and subject on first sign-in. A different identity cannot take over the binding by presenting the same number. |
+| `GET /merchant/me` | Return the signed-in merchant’s profile and current pending or approved status. |
+
 
 ## Project setup
 

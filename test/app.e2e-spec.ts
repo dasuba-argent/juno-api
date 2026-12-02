@@ -1,6 +1,8 @@
+import { JwtSigner } from '@nestjs/authentication';
+import { type JwtClaims } from '@nestjs/authentication';
 import { type INestApplication } from '@nestjs/common';
 import { Test } from '@nestjs/testing';
-import { createHash, randomUUID } from 'node:crypto';
+import { createHash, generateKeyPairSync, randomUUID } from 'node:crypto';
 import request from 'supertest';
 import type { App } from 'supertest/types.js';
 import { DataSource } from 'typeorm';
@@ -12,7 +14,7 @@ import {
   MerchantInvite,
 } from '../src/onboarding/onboarding.entities.js';
 
-describe('Juno onboarding (e2e)', () => {
+describe('Juno API (e2e)', () => {
   const originalDatabaseUrl = process.env.DATABASE_URL;
   const testDatabase = `juno_api_test_${randomUUID().replaceAll('-', '')}`;
   let admin: DataSource | undefined;
@@ -21,6 +23,20 @@ describe('Juno onboarding (e2e)', () => {
   let cerium: string;
   let harbor: string;
   let harborKeyId: string;
+  const issuer = 'https://merchant-idp.example';
+  const audience = 'https://juno-api.example/merchant';
+  const jwksUrl = `${issuer}/.well-known/jwks.json`;
+  const { privateKey, publicKey } = generateKeyPairSync('rsa', {
+    modulusLength: 2048,
+  });
+  const signingOptions = {
+    issuer,
+    audience,
+    type: 'at+jwt',
+    kid: 'merchant-test-key',
+    key: privateKey,
+  };
+  const signer = new JwtSigner(signingOptions);
 
   beforeAll(async () => {
     const url = process.env.TEST_DATABASE_URL;
@@ -35,6 +51,20 @@ describe('Juno onboarding (e2e)', () => {
     const testUrl = new URL(url);
     testUrl.pathname = `/${testDatabase}`;
     process.env.DATABASE_URL = testUrl.toString();
+    vi.stubEnv('JUNO_MERCHANT_ISSUER', issuer);
+    vi.stubEnv('JUNO_MERCHANT_AUDIENCE', audience);
+    vi.stubEnv('JUNO_MERCHANT_JWKS_URL', jwksUrl);
+    const fetch = globalThis.fetch;
+    const jwk = {
+      ...publicKey.export({ format: 'jwk' }),
+      kid: signingOptions.kid,
+      alg: 'RS256',
+    };
+    vi.stubGlobal('fetch', (input: RequestInfo | URL, init?: RequestInit) =>
+      input === jwksUrl
+        ? Promise.resolve(Response.json({ keys: [jwk] }))
+        : fetch(input, init),
+    );
     const module = await Test.createTestingModule({
       imports: [AppModule],
     }).compile();
@@ -71,6 +101,8 @@ describe('Juno onboarding (e2e)', () => {
       }
     } finally {
       await admin?.destroy();
+      vi.unstubAllGlobals();
+      vi.unstubAllEnvs();
       if (originalDatabaseUrl === undefined) {
         delete process.env.DATABASE_URL;
       } else {
@@ -199,5 +231,121 @@ describe('Juno onboarding (e2e)', () => {
       .get('/lender/merchants')
       .set('Authorization', authorize(harbor))
       .expect(401);
+  });
+
+  it('signs a verified merchant in and returns their current signup status', async () => {
+    const inviteToken = await issueInvite(cerium, '09171230003');
+    const signup = await client()
+      .post('/merchant/signups')
+      .send({
+        inviteToken,
+        fullName: 'Luntian Example',
+        storeName: 'Luntian Mini Mart',
+        storeAddress: 'Sample market stall',
+        mobile: '09171230003',
+      })
+      .expect(201);
+    const { id } = signup.body as { id: string };
+    const claims = {
+      sub: 'luntian-identity',
+      phone_number: '+639171230003',
+      phone_number_verified: true,
+    };
+    const merchantToken = signer.sign(claims);
+    await client()
+      .get('/merchant/me')
+      .set('Authorization', authorize(merchantToken))
+      .expect(401);
+    const logins = await Promise.all([
+      client()
+        .post('/merchant/login')
+        .set('Authorization', authorize(merchantToken)),
+      client()
+        .post('/merchant/login')
+        .set('Authorization', authorize(merchantToken)),
+    ]);
+    for (const response of logins) {
+      expect(response.status).toBe(200);
+      expect(response.body).toEqual({
+        id,
+        storeName: 'Luntian Mini Mart',
+        mobile: claims.phone_number,
+        status: 'pending',
+      });
+    }
+    await client()
+      .post(`/lender/merchants/${id}/approve`)
+      .set('Authorization', authorize(cerium))
+      .expect(200);
+    const profile = await client()
+      .get('/merchant/me')
+      .set('Authorization', authorize(merchantToken))
+      .expect(200);
+    expect(profile.body).toEqual({ ...logins[0].body, status: 'approved' });
+    await client()
+      .get('/lender/merchants')
+      .set('Authorization', authorize(merchantToken))
+      .expect(401);
+    await client()
+      .get('/merchant/me')
+      .set('Authorization', authorize(cerium))
+      .expect(401);
+
+    const sameNumberNewSubject = signer.sign({
+      ...claims,
+      sub: 'different-identity',
+    });
+    await client()
+      .post('/merchant/login')
+      .set('Authorization', authorize(sameNumberNewSubject))
+      .expect(403);
+    const changedNumberToken = signer.sign({
+      ...claims,
+      phone_number: '+639171230001',
+    });
+    await client()
+      .post('/merchant/login')
+      .set('Authorization', authorize(changedNumberToken))
+      .expect(403);
+    await client()
+      .get('/merchant/me')
+      .set('Authorization', authorize(changedNumberToken))
+      .expect(401);
+  });
+
+  it('requires the right issuer, audience, signature, token type, and verified mobile', async () => {
+    const claims: JwtClaims = {
+      sub: 'merchant-identity',
+      phone_number: '+639171230001',
+      phone_number_verified: true,
+    };
+    const otherKey = generateKeyPairSync('rsa', {
+      modulusLength: 2048,
+    }).privateKey;
+    const expired = new JwtSigner({
+      ...signingOptions,
+      now: () => Date.now() - 120000,
+      ttl: '1m',
+    });
+    const invalid = [
+      signer.sign({ ...claims, phone_number_verified: false }),
+      new JwtSigner({
+        ...signingOptions,
+        issuer: 'https://other-idp.example',
+      }).sign(claims),
+      new JwtSigner({ ...signingOptions, audience: 'other-client' }).sign(
+        claims,
+      ),
+      new JwtSigner({ ...signingOptions, key: otherKey }).sign(claims),
+      new JwtSigner({ ...signingOptions, type: 'JWT' }).sign(claims),
+      expired.sign(claims),
+    ];
+    await client().post('/merchant/login').expect(401);
+    for (const token of invalid) {
+      await client()
+        .post('/merchant/login')
+        .set('Authorization', authorize(token))
+        .expect(401);
+    }
   });
 });
