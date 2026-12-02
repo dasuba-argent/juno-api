@@ -28,6 +28,7 @@ describe('Juno API (e2e)', () => {
   let cerium: string;
   let harbor: string;
   let harborKeyId: string;
+  let keys: LenderKeyProvider;
   const issuer = 'https://merchant-idp.example';
   const audience = 'https://juno-api.example/merchant';
   const jwksUrl = `${issuer}/.well-known/jwks.json`;
@@ -81,7 +82,7 @@ describe('Juno API (e2e)', () => {
 
     database = module.get(DataSource);
     await database.runMigrations();
-    const keys = module.get(LenderKeyProvider);
+    keys = module.get(LenderKeyProvider);
     const createLender = async (slug: string, name: string) => {
       const lenderId = randomUUID();
       const key = keys.generate();
@@ -129,6 +130,17 @@ describe('Juno API (e2e)', () => {
       .send({ mobile })
       .expect(201);
     return response.body.token as string;
+  }
+
+  async function issueLenderKey(lenderId: string) {
+    const key = keys.generate();
+    await database.manager.insert(LenderApiKey, {
+      id: key.id,
+      lenderId,
+      hash: key.hash,
+      expiresAt: new Date(Date.now() + 60_000),
+    });
+    return key.key;
   }
 
   it('keeps the starter GET / public and protects lender routes', async () => {
@@ -355,6 +367,165 @@ describe('Juno API (e2e)', () => {
         .set('Authorization', authorize(token))
         .expect(401);
     }
+  });
+
+  it('reviews lender-scoped KYC, offers after seven sales dates, and records disbursement', async () => {
+    const terms = {
+      maximumPrincipalCentavos: 2500000,
+      dailyDeductionBasisPoints: 1000,
+    };
+    const lender = authorize(cerium);
+    const harborLender = await database.manager.findOneByOrFail(Lender, {
+      slug: 'harbor',
+    });
+    const otherKey = await issueLenderKey(harborLender.id);
+    const other = authorize(otherKey);
+
+    await client()
+      .get('/lender/loan-terms')
+      .set('Authorization', lender)
+      .expect(200, { terms: null });
+    await client()
+      .put('/lender/loan-terms')
+      .set('Authorization', lender)
+      .send(terms)
+      .expect(200, { terms });
+    await client()
+      .get('/lender/loan-terms')
+      .set('Authorization', other)
+      .expect(200, { terms: null });
+
+    const mobile = '09171230006';
+    const inviteToken = await issueInvite(cerium, mobile);
+    const signup = await client()
+      .post('/merchant/signups')
+      .send({
+        inviteToken,
+        mobile,
+        fullName: 'Test Borrower',
+        storeName: 'Borrower Store',
+        storeAddress: 'Market Stall A',
+      })
+      .expect(201);
+    const { id: merchantId } = signup.body as { id: string };
+    const token = signer.sign({
+      sub: 'borrowing-merchant',
+      phone_number: '+639171230006',
+      phone_number_verified: true,
+    });
+    const merchant = authorize(token);
+    await client()
+      .post('/merchant/login')
+      .set('Authorization', merchant)
+      .expect(200);
+    const document = Buffer.from('%PDF-1.4\nfixture');
+    const submit = (identityDocument = document) =>
+      client()
+        .post('/merchant/loan-applications')
+        .set('Authorization', merchant)
+        .field('requestedPrincipalCentavos', '1000000')
+        .field('homeAddress', 'Example Street')
+        .field('birthdate', '1995-04-21')
+        .field('idType', 'Government ID')
+        .attach('identity', identityDocument, 'identity.pdf')
+        .attach('businessPermit', document, 'permit.pdf');
+    await submit().expect(403);
+    await client()
+      .post(`/lender/merchants/${merchantId}/approve`)
+      .set('Authorization', lender)
+      .expect(200);
+    await submit(Buffer.from('plain text')).expect(400);
+    const application = await submit().expect(201);
+    const { id } = application.body as { id: string };
+    await submit().expect(409);
+
+    const path = `/lender/loan-applications/${id}`;
+    await client().get(path).set('Authorization', other).expect(404);
+    await client()
+      .get(`${path}/documents/identity`)
+      .set('Authorization', other)
+      .expect(404);
+    const review = await client()
+      .get(path)
+      .set('Authorization', lender)
+      .expect(200);
+    expect(review.body).toMatchObject({
+      status: 'pending',
+      requiredSalesDays: 7,
+      qualifyingSalesDays: 0,
+      kyc: {
+        fullName: 'Test Borrower',
+        storeName: 'Borrower Store',
+        storeAddress: 'Market Stall A',
+        homeAddress: 'Example Street',
+        birthdate: '1995-04-21',
+        idType: 'Government ID',
+      },
+    });
+    await client()
+      .get(`${path}/documents/identity`)
+      .set('Authorization', lender)
+      .expect('Content-Disposition', 'attachment; filename="identity.pdf"')
+      .expect(200);
+    const offer = { principalCentavos: 900000, totalRepaymentCentavos: 950000 };
+    const offerLoan = () =>
+      client().post(`${path}/offer`).set('Authorization', lender).send(offer);
+    await client()
+      .post(`${path}/offer`)
+      .set('Authorization', other)
+      .send(offer)
+      .expect(404);
+    await offerLoan().expect(409);
+    for (const [index, offset] of [1, 2, 3, 4, 5, 6, 6, -1].entries()) {
+      await database.sql`
+        INSERT INTO merchant_qr_sales (id, merchant_id, reference, amount_centavos, received_at)
+        VALUES (${randomUUID()}, ${merchantId}, ${`loan-test-sale-${index}`}, 10000,
+          (((CURRENT_TIMESTAMP AT TIME ZONE 'Asia/Manila')::date - ${offset}::int) + TIME '08:00') AT TIME ZONE 'Asia/Manila')
+      `;
+    }
+    await offerLoan().expect(409);
+    await database.sql`
+      INSERT INTO merchant_qr_sales (id, merchant_id, reference, amount_centavos, received_at)
+      VALUES (${randomUUID()}, ${merchantId}, 'loan-test-sale-seventh', 10000, CURRENT_TIMESTAMP - INTERVAL '7 days')
+    `;
+
+    const offered = await offerLoan().expect(200);
+    expect(offered.body).toMatchObject({
+      status: 'offered',
+      offer: { ...offer, dailyDeductionBasisPoints: 1000 },
+    });
+    await client()
+      .put('/lender/loan-terms')
+      .set('Authorization', lender)
+      .send({ ...terms, dailyDeductionBasisPoints: 1500 })
+      .expect(200);
+    const retriedOffer = await offerLoan().expect(200);
+    expect(retriedOffer.body).toEqual(offered.body);
+    const recordDisbursement = () =>
+      client()
+        .post(`${path}/disbursement`)
+        .set('Authorization', lender)
+        .send({ method: 'cash', reference: 'cash-receipt-1' });
+    await recordDisbursement().expect(409);
+    await client()
+      .post(`/merchant/loan-applications/${id}/accept`)
+      .set('Authorization', merchant)
+      .expect(200);
+    const disbursed = await recordDisbursement().expect(200);
+    expect(disbursed.body).toMatchObject({
+      status: 'disbursed',
+      disbursement: { method: 'cash', reference: 'cash-receipt-1' },
+    });
+    const retry = await recordDisbursement().expect(200);
+    expect(retry.body).toEqual(disbursed.body);
+    await submit().expect(409);
+    const borrowerView = await client()
+      .get('/merchant/loan-applications')
+      .set('Authorization', merchant)
+      .expect(200);
+    expect(borrowerView.body).toMatchObject({
+      applications: [{ id, status: 'disbursed' }],
+    });
   });
 
   it('uses mock verification to sign a test merchant in without an SMS provider', async () => {
