@@ -1,4 +1,5 @@
 import {
+  Body,
   Controller,
   Get,
   Header,
@@ -19,13 +20,29 @@ import {
   merchantChallenge,
   MerchantTokenVerifier,
 } from './merchant-token-verifier.js';
+import {
+  mockVerificationSchema,
+  MockMobileVerificationService,
+} from './mock-mobile-verification.service.js';
+import type { MockVerificationRequest } from './mock-mobile-verification.service.js';
 
 @Controller('merchant')
 export class MerchantAuthController {
   constructor(
     private readonly tokens: MerchantTokenVerifier,
     private readonly merchants: MerchantAuthService,
+    private readonly mock: MockMobileVerificationService,
   ) {}
+
+  @Post('mobile-verifications/mock')
+  @Public()
+  @HttpCode(200)
+  @Header('Cache-Control', 'no-store')
+  verifyMockMobile(
+    @Body({ schema: mockVerificationSchema }) body: MockVerificationRequest,
+  ) {
+    return this.mock.verify(body);
+  }
 
   @Post('login')
   @Public()

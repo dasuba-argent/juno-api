@@ -1,6 +1,6 @@
 import { z } from 'zod';
 
-const mobile = z
+export const philippineMobileSchema = z
   .string()
   .trim()
   .max(32)
@@ -10,13 +10,15 @@ const mobile = z
   )
   .transform((value) => `+63${value.slice(-10)}`);
 
-export const createInviteSchema = z.strictObject({ mobile });
+export const createInviteSchema = z.strictObject({
+  mobile: philippineMobileSchema,
+});
 export const merchantSignupSchema = z.strictObject({
   inviteToken: z.string().regex(/^[A-Za-z0-9_-]{43}$/),
   fullName: z.string().trim().min(1).max(160),
   storeName: z.string().trim().min(1).max(160),
   storeAddress: z.string().trim().min(1).max(500),
-  mobile,
+  mobile: philippineMobileSchema,
 });
 
 export const merchantIdSchema = z.uuid();

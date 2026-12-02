@@ -57,12 +57,26 @@ The merchant portal authenticates with your identity provider and sends its acce
 - `JUNO_MERCHANT_AUDIENCE`, the dedicated audience for the Juno merchant API.
 - `JUNO_MERCHANT_JWKS_URL`, the HTTPS URL of the issuer’s signing keys.
 
-Use a provider configured to issue a signed JWT with type `at+jwt` and claims `sub`, `exp`, and `phone_number` in Philippine E.164 format with `phone_number_verified: true`. The provider handles phone verification and token issuance. Apply the database migration before enabling merchant sign-in. Leaving all three settings unset keeps sign-in disabled.
+Use a provider configured to issue a signed JWT with type `at+jwt` and claims `sub`, `exp`, and `phone_number` in Philippine E.164 format with `phone_number_verified: true`. The provider handles phone verification and token issuance. Apply the database migration before enabling merchant sign-in. With neither identity provider nor mock verification configured, merchant sign-in is disabled.
 
 | Method and path | Behavior |
 | --- | --- |
 | `POST /merchant/login` | Match a verified mobile to an existing signup and bind the issuer and subject on first sign-in. A different identity cannot take over the binding by presenting the same number. |
 | `GET /merchant/me` | Return the signed-in merchant’s profile and current pending or approved status. |
+
+
+#### Mock mobile verification
+
+Use a development or staging database with fictional merchant records. To start in mock mode, leave the identity provider settings unset and set:
+
+- `NODE_ENV` to `development` or `staging`.
+- `JUNO_MERCHANT_MOCK_MOBILES` to a comma-separated list of allowed test numbers.
+- `JUNO_MERCHANT_MOCK_CODE` to the six-digit code shared with testers.
+- `JUNO_MERCHANT_MOCK_SECRET` to a random secret of at least 32 bytes, for example one generated with `openssl rand -hex 32`.
+
+After creating the merchant signup, send its mobile number and test code to `POST /merchant/mobile-verifications/mock`. The JSON body accepts `mobile` and `code` as strings. The endpoint sends no SMS and returns `accessToken` and `expiresIn` in seconds. Use that token as a bearer token on `POST /merchant/login` and `GET /merchant/me`. Mock tokens expire after 15 minutes.
+
+Production startup rejects mock configuration. Use fresh test signups when switching a test environment to a real issuer because merchant profiles bind to the issuer and subject from their first sign-in.
 
 
 ## Project setup
